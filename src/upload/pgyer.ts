@@ -65,18 +65,21 @@ export async function uploadToPgyer(
   return json;
 }
 
-export function formatUploadResult(result: PgyerUploadResponse, fileName: string): string {
+export function formatUploadResult(result: PgyerUploadResponse): string {
   const d = result.data;
   if (!d) return 'Upload succeeded but no data returned.';
 
   const shortCode = d.buildShortCutUrl || d.buildKey || '';
+  const dlUrl = `https://www.pgyer.com/${shortCode}`;
+  const dashUrl = `https://www.pgyer.com/manager/dashboard/app/${d.appKey}`;
+
   const lines: string[] = [];
-  lines.push('');
-  lines.push('┌──────────────────────────────────────────────────┐');
-  lines.push(`│  ✅ ${fileName.padEnd(46)}│`);
-  lines.push('├──────────────────────────────────────────────────┤');
-  lines.push(`│  Short  https://www.pgyer.com/${shortCode.padEnd(28)}│`.slice(0, 51) + '│');
-  lines.push(`│  QR     ${d.buildQRCodeURL.padEnd(43)}│`);
-  lines.push('└──────────────────────────────────────────────────┘');
+  lines.push('🎉 Uploading Success!');
+  lines.push(`    Short URL : ${dlUrl}`);
+  lines.push(`    Dashboard : ${dashUrl}`);
   return lines.join('\n');
+}
+
+export function getQrUrl(result: PgyerUploadResponse): string {
+  return result.data?.buildQRCodeURL ?? '';
 }

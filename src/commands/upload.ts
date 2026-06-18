@@ -42,7 +42,7 @@ export async function runUpload(file: string): Promise<void> {
       installType: config.pgyer.install_type,
       password: config.pgyer.password || undefined,
     });
-    console.log(formatUploadResult(result, file));
+    console.log(formatUploadResult(result));
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(`Upload failed: ${msg}`);

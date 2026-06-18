@@ -24,19 +24,16 @@ export interface BuildReport {
 }
 
 async function getProjectVersion(): Promise<string> {
-  const pubspecPath = resolve(process.cwd(), 'pubspec.yaml');
-  if (!existsSync(pubspecPath)) return 'unknown';
+  const p = resolve(process.cwd(), 'pubspec.yaml');
+  if (!existsSync(p)) return 'unknown';
   try {
-    const { stdout } = await run('grep', ['-m1', '^version:', pubspecPath]);
+    const { stdout } = await run('grep', ['-m1', '^version:', p]);
     return stdout.split(':')[1]?.trim() ?? 'unknown';
   } catch { return 'unknown'; }
 }
 
 async function getGitSha(): Promise<string> {
-  try {
-    const { stdout } = await run('git', ['rev-parse', '--short', 'HEAD']);
-    return stdout.trim();
-  } catch { return 'unknown'; }
+  try { const { stdout } = await run('git', ['rev-parse', '--short', 'HEAD']); return stdout.trim(); } catch { return 'unknown'; }
 }
 
 function formatBytes(bytes: number): string {
@@ -50,98 +47,56 @@ function formatTime(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
-function scanArtifacts(
-  dir: string,
-  platform: 'android' | 'ios',
-  type: 'apk' | 'aab' | 'ipa',
-): ArtifactInfo[] {
+export function scanPlatform(dir: string, platform: 'android' | 'ios', type: 'apk' | 'aab' | 'ipa'): ArtifactInfo[] {
   const absDir = resolve(process.cwd(), dir);
   if (!existsSync(absDir)) return [];
-
   const results: ArtifactInfo[] = [];
-  const pattern = type === 'apk' ? '**/*.apk' : type === 'aab' ? '**/*.aab' : '**/*.ipa';
-
+  const pattern = type === 'apk' ? '**/app-release.apk' : type === 'aab' ? '**/*.aab' : '**/*.ipa';
   try {
     const files = globSync(pattern, { cwd: absDir });
     for (const file of files) {
-      const filePath = resolve(absDir, file);
-      const stat = statSync(filePath);
-      results.push({
-        platform,
-        type,
-        path: filePath,
-        sizeBytes: stat.size,
-        sizeHuman: formatBytes(stat.size),
-        mtime: formatTime(stat.mtime),
-      });
+      const fp = resolve(absDir, file);
+      const s = statSync(fp);
+      results.push({ platform, type, path: fp, sizeBytes: s.size, sizeHuman: formatBytes(s.size), mtime: formatTime(s.mtime) });
     }
   } catch { /* */ }
-
   return results;
 }
 
-export async function generateReport(
-  flavor: 'dev' | 'prod',
-  target: string,
-  startTime: Date,
-): Promise<BuildReport> {
+export async function generateReport(flavor: 'dev' | 'prod', target: string, startTime: Date): Promise<BuildReport> {
   const version = await getProjectVersion();
   const gitSha = await getGitSha();
   const endTime = new Date();
-
   const artifacts: ArtifactInfo[] = [];
-  if (target === 'all' || target === 'apk') {
-    artifacts.push(...scanArtifacts('build/app/outputs/flutter-apk', 'android', 'apk'));
-  }
-  if (target === 'all' || target === 'appbundle') {
-    artifacts.push(...scanArtifacts('build/app/outputs/bundle/release', 'android', 'aab'));
-  }
-  if (target === 'all' || target === 'ipa') {
-    artifacts.push(...scanArtifacts('build/ios/ipa', 'ios', 'ipa'));
-  }
-
-  return {
-    flavor, target, version, gitSha,
-    startTime: startTime.toISOString(),
-    durationMs: endTime.getTime() - startTime.getTime(),
-    artifacts, success: true,
-  };
+  if (target === 'all' || target === 'apk') artifacts.push(...scanPlatform('build/app/outputs/flutter-apk', 'android', 'apk'));
+  if (target === 'all' || target === 'appbundle') artifacts.push(...scanPlatform('build/app/outputs/bundle/release', 'android', 'aab'));
+  if (target === 'all' || target === 'ipa') artifacts.push(...scanPlatform('build/ios/ipa', 'ios', 'ipa'));
+  return { flavor, target, version, gitSha, startTime: startTime.toISOString(), durationMs: endTime.getTime() - startTime.getTime(), artifacts, success: true };
 }
 
-export function formatReportText(report: BuildReport): string {
-  const dur = (report.durationMs / 1000).toFixed(1);
-  const lines: string[] = [];
-
-  lines.push('');
-  lines.push('┌─────────────────────────────────────────┐');
-  lines.push('│           Build Complete                │');
-  lines.push('├─────────────────────────────────────────┤');
-  lines.push(`│  Flavor    ${report.flavor.padEnd(31)}│`);
-  lines.push(`│  Target    ${report.target.padEnd(31)}│`);
-  lines.push(`│  Version   ${report.version.padEnd(31)}│`);
-  lines.push(`│  Git SHA   ${report.gitSha.padEnd(31)}│`);
-  lines.push(`│  Duration  ${(dur + 's').padEnd(31)}│`);
-  lines.push('├─────────────────────────────────────────┤');
-
-  if (report.artifacts.length > 0) {
-    lines.push('│  Artifacts                              │');
-    for (const a of report.artifacts) {
-      const name = `${a.platform}/${a.type}`.padEnd(14);
-      const info = `${a.sizeHuman}  ${a.mtime}`;
-      lines.push(`│    ${name} ${info.padEnd(27)}│`);
-    }
-  } else {
-    lines.push('│  Artifacts: none                        │');
+/** Per-platform artifact section */
+export function formatPlatformSection(label: string, artifacts: ArtifactInfo[]): string {
+  if (artifacts.length === 0) return `\n✅ ${label}\n    📦 Artifacts: none`;
+  const lines: string[] = [`\n✅ ${label}`, '    📦 Artifacts:'];
+  for (const a of artifacts) {
+    lines.push(`         - ${a.platform.padEnd(8)} ${a.type.padEnd(5)} ${a.sizeHuman.padEnd(10)} ${a.mtime}  ${a.path}`);
   }
-
-  if (report.pgyerUrl) {
-    lines.push('├─────────────────────────────────────────┤');
-    const short = report.pgyerUrl.length > 35
-      ? report.pgyerUrl.slice(0, 32) + '...'
-      : report.pgyerUrl;
-    lines.push(`│  Pgyer     ${short.padEnd(31)}│`);
-  }
-
-  lines.push('└─────────────────────────────────────────┘');
   return lines.join('\n');
+}
+
+/** Final summary box */
+export function formatSummary(report: BuildReport): string {
+  const dur = (report.durationMs / 1000).toFixed(1);
+  return [
+    '',
+    '┌─────────────────────────────────────────┐',
+    '│           Build Summary                  │',
+    '├─────────────────────────────────────────┤',
+    `│  Flavor    ${report.flavor.padEnd(31)}│`,
+    `│  Target    ${report.target.padEnd(31)}│`,
+    `│  Version   ${report.version.padEnd(31)}│`,
+    `│  Git SHA   ${report.gitSha.padEnd(31)}│`,
+    `│  Duration  ${(dur + 's').padEnd(31)}│`,
+    '└─────────────────────────────────────────┘',
+  ].join('\n');
 }
