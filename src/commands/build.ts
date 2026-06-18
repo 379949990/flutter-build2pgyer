@@ -11,14 +11,11 @@ import { execa } from 'execa';
 import { Listr } from 'listr2';
 import { globSync } from 'node:fs';
 import { createInterface } from 'node:readline';
-import { resolve } from 'node:path';
+import { resolve, basename } from 'node:path';
 import type { BuildOptions, ResolvedConfig } from '../types/config.js';
 
 export const EXIT_OK = 0;
-export const EXIT_ARGS = 1;
-export const EXIT_ENV = 2;
 export const EXIT_BUILD = 3;
-export const EXIT_GATE = 4;
 export const EXIT_UPLOAD = 5;
 
 async function promptUpload(): Promise<boolean> {
@@ -32,6 +29,33 @@ async function promptUpload(): Promise<boolean> {
   });
 }
 
+/** Find release-only artifacts in specific directories. */
+function findReleaseArtifacts(): string[] {
+  const results: string[] = [];
+  // Release APK only (not debug)
+  const apks = globSync('**/app-release.apk', {
+    cwd: resolve(process.cwd(), 'build/app/outputs/flutter-apk'),
+  });
+  for (const f of apks) {
+    results.push(resolve(process.cwd(), 'build/app/outputs/flutter-apk', f));
+  }
+  // AAB
+  const aabs = globSync('**/*.aab', {
+    cwd: resolve(process.cwd(), 'build/app/outputs/bundle/release'),
+  });
+  for (const f of aabs) {
+    results.push(resolve(process.cwd(), 'build/app/outputs/bundle/release', f));
+  }
+  // IPA
+  const ipas = globSync('**/*.ipa', {
+    cwd: resolve(process.cwd(), 'build/ios/ipa'),
+  });
+  for (const f of ipas) {
+    results.push(resolve(process.cwd(), 'build/ios/ipa', f));
+  }
+  return results;
+}
+
 async function doUpload(config: ResolvedConfig): Promise<string | undefined> {
   const apiKey = config.pgyer.api_key;
   if (!apiKey) {
@@ -39,29 +63,41 @@ async function doUpload(config: ResolvedConfig): Promise<string | undefined> {
     return undefined;
   }
 
-  const files = globSync('build/**/*.{apk,ipa,aab}', { cwd: process.cwd() });
-  let pgyerUrl: string | undefined;
+  const artifacts = findReleaseArtifacts();
+  if (artifacts.length === 0) {
+    console.log('No release artifacts found.');
+    return undefined;
+  }
 
-  for (const f of files) {
-    const artifact = resolve(process.cwd(), f);
-    console.log(`📤 Uploading ${artifact}...`);
-    try {
-      const result = await uploadToPgyer(artifact, apiKey, {
-        installType: config.pgyer.install_type,
-        password: config.pgyer.password || undefined,
-        updateDescription: config.pgyer.update_description || undefined,
-        buildName: config.pgyer.build_name || undefined,
-        channelShortcut: config.pgyer.channel_shortcut || undefined,
-      });
-      console.log(formatUploadResult(result));
-      const code = result.data?.buildShortCutUrl || result.data?.buildKey || '';
-      pgyerUrl = `https://www.pgyer.com/${code}`;
-    } catch (err: unknown) {
-      console.error(`Upload failed: ${err instanceof Error ? err.message : String(err)}`);
+  // Upload in parallel
+  const results = await Promise.allSettled(
+    artifacts.map(async (artifact) => {
+      try {
+        return await uploadToPgyer(artifact, apiKey, {
+          installType: config.pgyer.install_type,
+          password: config.pgyer.password || undefined,
+          updateDescription: config.pgyer.update_description || undefined,
+          buildName: config.pgyer.build_name || undefined,
+          channelShortcut: config.pgyer.channel_shortcut || undefined,
+        });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new Error(`${basename(artifact)}: ${msg}`);
+      }
+    }),
+  );
+
+  for (let i = 0; i < results.length; i++) {
+    const result = results[i]!;
+    const artifact = artifacts[i]!;
+    if (result.status === 'fulfilled') {
+      console.log(formatUploadResult(result.value, basename(artifact)));
+    } else {
+      console.error(`❌ ${result.reason}`);
     }
   }
 
-  return pgyerUrl;
+  return undefined;
 }
 
 export async function runBuild(rawArgs: Record<string, unknown>): Promise<void> {
@@ -72,9 +108,7 @@ export async function runBuild(rawArgs: Record<string, unknown>): Promise<void> 
     const options: BuildOptions = normalizeArgs(rawArgs);
     config = loadConfig(options);
 
-    const log = createLogger({
-      logging: { level: options.verbose ? 'debug' : config.logging.level },
-    });
+    const log = createLogger({ logging: { level: options.verbose ? 'debug' : config.logging.level } });
 
     // ---- prod gate ----
     if (options.flavor === 'prod') {
@@ -92,9 +126,7 @@ export async function runBuild(rawArgs: Record<string, unknown>): Promise<void> 
       const isNonRec =
         (options.flavor === 'prod' && (config.env.android_target === 'apk' || options.target === 'apk')) ||
         (options.flavor === 'dev' && (config.env.android_target === 'appbundle' || options.target === 'appbundle'));
-      if (isNonRec) {
-        log.warn('Non-recommended combination — use -y to suppress.');
-      }
+      if (isNonRec) log.warn('Non-recommended combination — use -y to suppress.');
     }
 
     // ---- build ----
@@ -109,7 +141,7 @@ export async function runBuild(rawArgs: Record<string, unknown>): Promise<void> 
           const result = await buildAndroid(config!, target, options.splitPerAbi);
           task.title = `✅ Android ${target.toUpperCase()}  ${result.artifactPath}`;
         },
-      }], { rendererOptions: { collapseSkips: false } });
+      }]);
       await listr.run();
     } else if (options.target === 'ipa') {
       const listr = new Listr([{
@@ -119,7 +151,7 @@ export async function runBuild(rawArgs: Record<string, unknown>): Promise<void> 
           const result = await buildIos(config!);
           task.title = `✅ iOS IPA  ${result.artifactPath}`;
         },
-      }], { rendererOptions: { collapseSkips: false } });
+      }]);
       await listr.run();
     }
 
