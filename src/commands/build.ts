@@ -39,8 +39,8 @@ export async function runBuild(rawArgs: Record<string, unknown>): Promise<void> 
     // ---- clean ----
     if (options.clean) {
       log.info('Cleaning...');
-      const flutterCmd = await resolveFlutterCmd(config);
-      await execa(flutterCmd, ['clean'], { stdio: 'inherit', reject: true });
+      const flutterArgs = await resolveFlutterCmd(config);
+      const flutterBin = flutterArgs[0]!; await execa(flutterBin, [...flutterArgs.slice(1), "clean"], { stdio: 'inherit', reject: true });
     }
 
     // ---- warnings (suppressed by -y) ----
