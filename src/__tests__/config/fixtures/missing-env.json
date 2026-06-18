@@ -1,0 +1,10 @@
+{
+  "version": "1",
+  "environments": {
+    "dev": {
+      "env_file": "env/dev.json",
+      "android_target": "apk",
+      "ios_export_method": "ad-hoc"
+    }
+  }
+}
