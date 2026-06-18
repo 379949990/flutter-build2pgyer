@@ -2,13 +2,13 @@ import { describe, it, expect } from 'vitest';
 import { formatUploadResult } from '../../upload/pgyer.js';
 
 describe('formatUploadResult', () => {
-  it('formats a complete success response', () => {
+  it('formats a complete success response with short URL', () => {
     const result = formatUploadResult({
       code: 0,
       message: 'OK',
       data: {
         buildKey: 'abc123',
-        buildShortCutUrl: 'xxxx',
+        buildShortCutUrl: 'myshort',
         buildQRCodeURL: 'https://www.pgyer.com/app/qrcode/abc123',
         appKey: 'com.example',
         appName: 'TestApp',
@@ -16,9 +16,23 @@ describe('formatUploadResult', () => {
         appBuildVersion: '42',
       },
     });
-    expect(result).toContain('Uploaded to Pgyer');
     expect(result).toContain('TestApp');
-    expect(result).toContain('xxxx');
+    expect(result).toContain('myshort');
+    expect(result).toContain('QR');
+  });
+
+  it('falls back to buildKey when short URL missing', () => {
+    const result = formatUploadResult({
+      code: 0,
+      message: 'OK',
+      data: {
+        buildKey: 'abc123',
+        buildShortCutUrl: undefined,
+        buildQRCodeURL: 'https://www.pgyer.com/app/qrcode/abc123',
+        appKey: 'com.example',
+      },
+    });
+    expect(result).toContain('abc123');
   });
 
   it('handles missing data gracefully', () => {

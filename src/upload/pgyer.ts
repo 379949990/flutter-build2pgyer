@@ -8,7 +8,7 @@ export interface PgyerUploadResponse {
   message: string;
   data?: {
     buildKey: string;
-    buildShortCutUrl: string;
+    buildShortCutUrl?: string;
     buildQRCodeURL: string;
     appKey: string;
     appName?: string;
@@ -17,10 +17,6 @@ export interface PgyerUploadResponse {
   };
 }
 
-/**
- * Upload an APK or IPA file to Pgyer via API v2.
- * Supports: installType, password, updateDescription, buildName, channelShortcut.
- */
 export async function uploadToPgyer(
   filePath: string,
   apiKey: string,
@@ -32,11 +28,10 @@ export async function uploadToPgyer(
     channelShortcut?: string;
   } = {},
 ): Promise<PgyerUploadResponse> {
-  const installType = opts.installType ?? 2;
+  const installType = opts.installType ?? 1;
   const boundary = `----FormBoundary${Date.now()}`;
   const fileName = basename(filePath);
   const fileBuffer = readFileSync(filePath);
-
   const parts: Buffer[] = [];
 
   const appendField = (name: string, value: string) => {
@@ -52,7 +47,6 @@ export async function uploadToPgyer(
   if (opts.buildName) appendField('buildName', opts.buildName);
   if (opts.channelShortcut) appendField('buildChannelShortcut', opts.channelShortcut);
 
-  // file part
   parts.push(Buffer.from(`--${boundary}\r\n`));
   parts.push(Buffer.from(`Content-Disposition: form-data; name="file"; filename="${fileName}"\r\n`));
   parts.push(Buffer.from('Content-Type: application/octet-stream\r\n\r\n'));
@@ -60,7 +54,6 @@ export async function uploadToPgyer(
   parts.push(Buffer.from(`\r\n--${boundary}--\r\n`));
 
   const body = Buffer.concat(parts);
-
   const response = await fetch(PGYER_API_URL, {
     method: 'POST',
     headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}` },
@@ -68,11 +61,7 @@ export async function uploadToPgyer(
   });
 
   const json = (await response.json()) as PgyerUploadResponse;
-
-  if (json.code !== 0) {
-    throw new Error(`Pgyer upload failed: ${json.message}`);
-  }
-
+  if (json.code !== 0) throw new Error(`Pgyer upload failed: ${json.message}`);
   return json;
 }
 
@@ -80,11 +69,23 @@ export function formatUploadResult(result: PgyerUploadResponse): string {
   const d = result.data;
   if (!d) return 'Upload succeeded but no data returned.';
 
-  const lines = ['\n📦 Uploaded to Pgyer:'];
-  if (d.appName && d.appVersion) {
-    lines.push(`   App:     ${d.appName} ${d.appVersion} (build ${d.appBuildVersion ?? '?'})`);
+  const lines: string[] = [];
+  lines.push('');
+  lines.push('┌─────────────────────────────────────────┐');
+  if (d.appName) {
+    const name = `${d.appName} ${d.appVersion ?? ''} (build ${d.appBuildVersion ?? '?'})`;
+    lines.push(`│  ${name.slice(0, 39).padEnd(39)} │`);
   }
-  lines.push(`   Short:   https://www.pgyer.com/${d.buildShortCutUrl}`);
-  lines.push(`   QR:      https://www.pgyer.com/app/qrcode/${d.buildKey}`);
+  lines.push('├─────────────────────────────────────────┤');
+
+  // Short URL — use buildShortCutUrl if defined, else buildKey fallback
+  const shortCode = d.buildShortCutUrl || d.buildKey || '';
+  lines.push(`│  Short  https://www.pgyer.com/${shortCode.padEnd(12)} │`.slice(0, 42) + '│');
+
+  if (d.buildQRCodeURL) {
+    const qr = d.buildQRCodeURL.length > 35 ? d.buildQRCodeURL.slice(0, 32) + '...' : d.buildQRCodeURL;
+    lines.push(`│  QR     ${qr.padEnd(31)}│`);
+  }
+  lines.push('└─────────────────────────────────────────┘');
   return lines.join('\n');
 }

@@ -8,7 +8,7 @@ export interface ArtifactInfo {
   path: string;
   sizeBytes: number;
   sizeHuman: string;
-  mtime: string;       // ISO timestamp
+  mtime: string;
 }
 
 export interface BuildReport {
@@ -45,6 +45,11 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function formatTime(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
 function scanArtifacts(
   dir: string,
   platform: 'android' | 'ios',
@@ -67,7 +72,7 @@ function scanArtifacts(
         path: filePath,
         sizeBytes: stat.size,
         sizeHuman: formatBytes(stat.size),
-        mtime: stat.mtime.toISOString(),
+        mtime: formatTime(stat.mtime),
       });
     }
   } catch { /* */ }
@@ -75,9 +80,6 @@ function scanArtifacts(
   return results;
 }
 
-/**
- * Generate build report — only scans directories relevant to the given target.
- */
 export async function generateReport(
   flavor: 'dev' | 'prod',
   target: string,
@@ -88,7 +90,6 @@ export async function generateReport(
   const endTime = new Date();
 
   const artifacts: ArtifactInfo[] = [];
-
   if (target === 'all' || target === 'apk') {
     artifacts.push(...scanArtifacts('build/app/outputs/flutter-apk', 'android', 'apk'));
   }
@@ -99,37 +100,48 @@ export async function generateReport(
     artifacts.push(...scanArtifacts('build/ios/ipa', 'ios', 'ipa'));
   }
 
-  return { flavor, target, version, gitSha, startTime: startTime.toISOString(), durationMs: endTime.getTime() - startTime.getTime(), artifacts, success: true };
+  return {
+    flavor, target, version, gitSha,
+    startTime: startTime.toISOString(),
+    durationMs: endTime.getTime() - startTime.getTime(),
+    artifacts, success: true,
+  };
 }
 
 export function formatReportText(report: BuildReport): string {
+  const dur = (report.durationMs / 1000).toFixed(1);
   const lines: string[] = [];
+
   lines.push('');
-  lines.push('══════════════════════════════════════════');
-  lines.push('  Build Summary');
-  lines.push('══════════════════════════════════════════');
-  lines.push(`  Flavor:    ${report.flavor}`);
-  lines.push(`  Target:    ${report.target}`);
-  lines.push(`  Version:   ${report.version}`);
-  lines.push(`  Git SHA:   ${report.gitSha}`);
-  lines.push(`  Duration:  ${(report.durationMs / 1000).toFixed(1)}s`);
-  lines.push('');
+  lines.push('┌─────────────────────────────────────────┐');
+  lines.push('│           Build Complete                │');
+  lines.push('├─────────────────────────────────────────┤');
+  lines.push(`│  Flavor    ${report.flavor.padEnd(31)}│`);
+  lines.push(`│  Target    ${report.target.padEnd(31)}│`);
+  lines.push(`│  Version   ${report.version.padEnd(31)}│`);
+  lines.push(`│  Git SHA   ${report.gitSha.padEnd(31)}│`);
+  lines.push(`│  Duration  ${(dur + 's').padEnd(31)}│`);
+  lines.push('├─────────────────────────────────────────┤');
 
   if (report.artifacts.length > 0) {
-    lines.push('  Artifacts:');
+    lines.push('│  Artifacts                              │');
     for (const a of report.artifacts) {
-      const time = a.mtime.slice(11, 19); // HH:MM:SS
-      lines.push(`    ${a.platform.padEnd(8)} ${a.type.padEnd(5)} ${a.sizeHuman.padEnd(10)} ${time}  ${a.path}`);
+      const name = `${a.platform}/${a.type}`.padEnd(14);
+      const info = `${a.sizeHuman}  ${a.mtime}`;
+      lines.push(`│    ${name} ${info.padEnd(27)}│`);
     }
   } else {
-    lines.push('  Artifacts: none');
+    lines.push('│  Artifacts: none                        │');
   }
 
   if (report.pgyerUrl) {
-    lines.push('');
-    lines.push(`  Pgyer:     ${report.pgyerUrl}`);
+    lines.push('├─────────────────────────────────────────┤');
+    const short = report.pgyerUrl.length > 35
+      ? report.pgyerUrl.slice(0, 32) + '...'
+      : report.pgyerUrl;
+    lines.push(`│  Pgyer     ${short.padEnd(31)}│`);
   }
 
-  lines.push('══════════════════════════════════════════');
+  lines.push('└─────────────────────────────────────────┘');
   return lines.join('\n');
 }
