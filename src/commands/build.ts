@@ -5,98 +5,115 @@ import { buildIos } from '../platform/ios.js';
 import { buildParallel } from '../platform/parallel.js';
 import { resolveFlutterCmd } from '../platform/flutter.js';
 import { uploadToPgyer, formatUploadResult } from '../upload/pgyer.js';
+import { generateReport, formatReportText } from '../utils/report.js';
+import { createLogger } from '../utils/logger.js';
 import { execa } from 'execa';
-import { globSync } from 'node:fs';
-import { resolve, join } from 'node:path';
 import type { BuildOptions, ResolvedConfig } from '../types/config.js';
 
-/**
- * Find the largest artifact in an output directory.
- */
-function findArtifact(dir: string): string | null {
-  const absDir = resolve(process.cwd(), dir);
-  try {
-    const files = globSync('**/*.{apk,ipa,aab}', { cwd: absDir });
-    if (files.length === 0) return null;
-    return join(absDir, files[0]!);
-  } catch {
-    return null;
-  }
-}
+// Exit codes
+export const EXIT_OK = 0;
+export const EXIT_ARGS = 1;
+export const EXIT_ENV = 2;
+export const EXIT_BUILD = 3;
+export const EXIT_GATE = 4;
+export const EXIT_UPLOAD = 5;
 
 export async function runBuild(rawArgs: Record<string, unknown>): Promise<void> {
-  const options: BuildOptions = normalizeArgs(rawArgs);
-  const config: ResolvedConfig = loadConfig(options);
+  const startTime = new Date();
+  let config: ResolvedConfig | null = null;
 
-  // ---- prod gate ----
-  if (options.flavor === 'prod' && config.env.required_fields.length > 0) {
-    assertRequiredFields(config.env.env_file, config.env.required_fields);
-  }
+  try {
+    const options: BuildOptions = normalizeArgs(rawArgs);
+    config = loadConfig(options);
 
-  // ---- clean if requested ----
-  if (options.clean) {
-    console.log('🧹 Cleaning...');
-    const flutterCmd = await resolveFlutterCmd(config);
-    await execa(flutterCmd, ['clean'], { stdio: 'inherit', reject: true });
-  }
+    const log = createLogger({ logging: { level: options.verbose ? 'debug' : config.logging.level } });
 
-  // ---- determine what to build ----
-  if (options.target === 'all') {
-    if (options.flavor === 'prod' && config.env.android_target === 'apk') {
-      console.warn('⚠  prod flavor usually uses appbundle; building APK anyway.');
-    }
-    if (options.flavor === 'dev' && config.env.android_target === 'appbundle') {
-      console.warn('⚠  dev flavor usually uses APK; building App Bundle anyway.');
-    }
-    await buildParallel(config, options);
-  } else if (options.target === 'apk' || options.target === 'appbundle') {
-    if (options.flavor === 'prod' && options.target === 'apk') {
-      console.warn('⚠  prod flavor usually uses appbundle; building APK anyway.');
-    }
-    if (options.flavor === 'dev' && options.target === 'appbundle') {
-      console.warn('⚠  dev flavor usually uses APK; building App Bundle anyway.');
-    }
-    const result = await buildAndroid(config, options.target, options.splitPerAbi);
-    console.log(`✅ Android ${options.target.toUpperCase()} — ${result.artifactPath}`);
-  } else if (options.target === 'ipa') {
-    const result = await buildIos(config);
-    console.log(`✅ iOS IPA — ${result.artifactPath}`);
-  }
-
-  // ---- upload if requested ----
-  if (options.upload) {
-    const apiKey = config.pgyer.api_key;
-    if (!apiKey) {
-      console.error('Pgyer API key not set. Set PGYER_API_KEY or configure pgyer.api_key.');
-      process.exit(5);
+    // ---- prod gate ----
+    if (options.flavor === 'prod' && config.env.required_fields.length > 0) {
+      assertRequiredFields(config.env.env_file, config.env.required_fields);
     }
 
-    const androidArtifact = findArtifact('build/app/outputs/flutter-apk') ??
-      findArtifact('build/app/outputs/bundle/release');
-    const iosArtifact = findArtifact('build/ios/ipa');
-
-    const artifacts = [androidArtifact, iosArtifact].filter(Boolean) as string[];
-    if (artifacts.length === 0) {
-      console.warn('No build artifacts found to upload.');
-      return;
+    // ---- clean if requested ----
+    if (options.clean) {
+      log.info('Cleaning...');
+      const flutterCmd = await resolveFlutterCmd(config);
+      await execa(flutterCmd, ['clean'], { stdio: 'inherit', reject: true });
     }
 
-    for (const artifact of artifacts) {
-      console.log(`📤 Uploading ${artifact}...`);
-      try {
-        const result = await uploadToPgyer(artifact, apiKey, {
-          installType: config.pgyer.install_type,
-          password: config.pgyer.password || undefined,
-        });
-        console.log(formatUploadResult(result));
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.error(`Upload failed for ${artifact}: ${msg}`);
+    // ---- build ----
+    log.info(`Building ${options.flavor} · target=${options.target}`);
+    if (options.target === 'all') {
+      if (options.flavor === 'prod' && config.env.android_target === 'apk') {
+        log.warn('prod flavor usually uses appbundle; building APK anyway.');
+      }
+      if (options.flavor === 'dev' && config.env.android_target === 'appbundle') {
+        log.warn('dev flavor usually uses APK; building App Bundle anyway.');
+      }
+      await buildParallel(config, options);
+    } else if (options.target === 'apk' || options.target === 'appbundle') {
+      if (options.flavor === 'prod' && options.target === 'apk') {
+        log.warn('prod flavor usually uses appbundle; building APK anyway.');
+      }
+      if (options.flavor === 'dev' && options.target === 'appbundle') {
+        log.warn('dev flavor usually uses APK; building App Bundle anyway.');
+      }
+      const result = await buildAndroid(config, options.target, options.splitPerAbi);
+      log.info(`Android: ${result.artifactPath}`);
+    } else if (options.target === 'ipa') {
+      const result = await buildIos(config);
+      log.info(`iOS: ${result.artifactPath}`);
+    }
+
+    // ---- upload ----
+    let pgyerUrl: string | undefined;
+    if (options.upload) {
+      const apiKey = config.pgyer.api_key;
+      if (!apiKey) {
+        console.error('Pgyer API key not set. Set PGYER_API_KEY or configure pgyer.api_key.');
+        process.exit(EXIT_UPLOAD);
+      }
+      const files = require('fs').globSync('build/**/*.{apk,ipa,aab}', { cwd: process.cwd() });
+      const { resolve } = require('path');
+      for (const f of files as string[]) {
+        const artifact = resolve(process.cwd(), f);
+        console.log(`📤 Uploading ${artifact}...`);
+        try {
+          const result = await uploadToPgyer(artifact, apiKey, {
+            installType: config.pgyer.install_type,
+            password: config.pgyer.password || undefined,
+          });
+          console.log(formatUploadResult(result));
+          pgyerUrl = `https://www.pgyer.com/${result.data?.buildShortCutUrl ?? ''}`;
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.error(`Upload failed: ${msg}`);
+        }
       }
     }
-  }
 
-  if (options.json) {
-    console.log(JSON.stringify({ flavor: options.flavor, target: options.target, status: 'ok' }));
+    // ---- generate report ----
+    const report = await generateReport(options.flavor, options.target, startTime);
+    if (pgyerUrl) report.pgyerUrl = pgyerUrl;
+
+    if (options.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      console.log(formatReportText(report));
+    }
+
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(`error: ${msg}`);
+
+    // Try to output partial report even on failure
+    if (config) {
+      const report = await generateReport(config.flavor, 'failure', startTime);
+      report.success = false;
+      if (rawArgs.json) {
+        console.log(JSON.stringify(report, null, 2));
+      }
+    }
+
+    process.exit(EXIT_BUILD);
   }
 }
