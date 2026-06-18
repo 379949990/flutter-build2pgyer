@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 import { Command } from 'commander';
 
-// Read package.json for version/description — tsup handles
-// __dirname shim for both CJS and ESM bundles.
 const pkg = {
   version: '1.0.0',
   description: 'Flutter multi-platform release build & Pgyer distribution CLI',
@@ -27,9 +25,14 @@ program
   .option('--json', 'output artifact manifest as JSON')
   .option('--config <path>', 'explicit config file path')
   .action(async (target, options) => {
-    console.log('build2pgyer — build command placeholder');
-    console.log('target:', target);
-    console.log('options:', options);
+    try {
+      const { runBuild } = await import('./commands/build.js');
+      await runBuild({ ...options, target });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`error: ${msg}`);
+      process.exit(1);
+    }
   });
 
 // ---- doctor command ----
@@ -37,8 +40,15 @@ program
   .command('doctor')
   .description('check build environment')
   .option('--json', 'output as JSON')
-  .action((_options) => {
-    console.log('build2pgyer doctor — placeholder');
+  .action(async (options) => {
+    try {
+      const { runDoctor } = await import('./commands/doctor.js');
+      await runDoctor(options);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`error: ${msg}`);
+      process.exit(1);
+    }
   });
 
 // ---- upload command ----
@@ -47,7 +57,7 @@ program
   .description('upload a file to Pgyer')
   .argument('<file>', 'path to .apk or .ipa file')
   .action((_file) => {
-    console.log('build2pgyer upload — placeholder');
+    console.log('build2pgyer upload — placeholder (M3)');
   });
 
 // ---- init command ----
@@ -56,7 +66,7 @@ program
   .description('generate build2pgyer.json template')
   .option('--force', 'overwrite existing file')
   .action((_options) => {
-    console.log('build2pgyer init — placeholder');
+    console.log('build2pgyer init — placeholder (M3)');
   });
 
 program.parse();
