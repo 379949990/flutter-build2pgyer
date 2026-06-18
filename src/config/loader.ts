@@ -6,9 +6,6 @@ import { DEFAULT_CONFIG } from './defaults.js';
 import { findConfigFile } from '../utils/find.js';
 import type { Build2PgyerConfig, BuildOptions, ResolvedConfig } from '../types/config.js';
 
-/**
- * Load .env file from a directory into process.env.
- */
 function loadEnvFile(dir: string): void {
   const envPath = resolve(dir, '.env');
   if (!existsSync(envPath)) return;
@@ -24,10 +21,6 @@ function loadEnvFile(dir: string): void {
   }
 }
 
-/**
- * Load config from build2pgyer.config.yaml (or JSON fallback).
- * Discovery: --config → CWD upward → ~/.config/ → defaults.
- */
 export function loadConfig(options: BuildOptions): ResolvedConfig {
   loadEnvFile(process.cwd());
 
@@ -37,29 +30,23 @@ export function loadConfig(options: BuildOptions): ResolvedConfig {
   if (configPath) {
     loadEnvFile(dirname(configPath));
     const content = readFileSync(configPath, 'utf-8');
-
     if (configPath.endsWith('.yaml') || configPath.endsWith('.yml')) {
       raw = parseYaml(content);
     } else if (configPath.endsWith('.json')) {
       raw = JSON.parse(content);
     } else {
-      // Try YAML first, fall back to JSON
       try { raw = parseYaml(content); } catch { raw = JSON.parse(content); }
     }
   }
 
-  const staticConfig: Build2PgyerConfig = raw
-    ? validateConfig(raw)
-    : { ...DEFAULT_CONFIG };
+  const staticConfig: Build2PgyerConfig = raw ? validateConfig(raw) : { ...DEFAULT_CONFIG };
 
   if (staticConfig.pgyer) {
     staticConfig.pgyer = interpolateEnv(staticConfig.pgyer) as Build2PgyerConfig['pgyer'];
   }
 
   const envConfig = staticConfig.environments[options.flavor];
-  if (!envConfig) {
-    throw new Error(`Environment "${options.flavor}" not found in config`);
-  }
+  if (!envConfig) throw new Error(`Environment "${options.flavor}" not found in config`);
 
   return {
     flavor: options.flavor,
@@ -77,15 +64,16 @@ function interpolateEnv<T>(obj: T): T {
   return JSON.parse(interpolated) as T;
 }
 
-export function assertRequiredFields(envFilePath: string, requiredFields: string[]): void {
-  if (requiredFields.length === 0) return;
+/**
+ * Prod safety gate: checks that API_BASE_URL is non-empty in the env JSON.
+ * Hardcoded — not configurable. Prod builds always require a real API URL.
+ */
+export function assertProdApi(envFilePath: string): void {
   const absPath = resolve(process.cwd(), envFilePath);
   if (!existsSync(absPath)) throw new Error(`Env file not found: ${absPath}`);
   const envData = JSON.parse(readFileSync(absPath, 'utf-8')) as Record<string, unknown>;
-  for (const field of requiredFields) {
-    const value = envData[field];
-    if (value === undefined || value === null || value === '') {
-      throw new Error(`Required field "${field}" is empty in ${envFilePath}. Set it before prod builds.`);
-    }
+  const url = envData['API_BASE_URL'];
+  if (url === undefined || url === null || url === '') {
+    throw new Error(`API_BASE_URL is empty in ${envFilePath}. Set it before prod builds.`);
   }
 }

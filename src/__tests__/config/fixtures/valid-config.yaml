@@ -8,8 +8,6 @@ environments:
     env_file: env/prod.json
     android_target: appbundle
     ios_export_method: app-store
-    required_fields:
-      - API_BASE_URL
 flutter:
   use_fvm: auto
 pgyer:

@@ -1,4 +1,4 @@
-import { loadConfig, assertRequiredFields } from '../config/loader.js';
+import { loadConfig, assertProdApi } from '../config/loader.js';
 import { normalizeArgs } from '../cli/args.js';
 import { buildAndroid } from '../platform/android.js';
 import { buildIos } from '../platform/ios.js';
@@ -31,9 +31,9 @@ export async function runBuild(rawArgs: Record<string, unknown>): Promise<void> 
       logging: { level: options.verbose ? 'debug' : config.logging.level },
     });
 
-    // ---- prod gate ----
-    if (options.flavor === 'prod' && config.env.required_fields.length > 0) {
-      assertRequiredFields(config.env.env_file, config.env.required_fields);
+    // ---- prod gate (runtime, not configurable) ----
+    if (options.flavor === 'prod') {
+      assertProdApi(config.env.env_file);
     }
 
     // ---- clean ----

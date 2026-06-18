@@ -13,6 +13,14 @@ function detectEditor(): string | null {
 }
 
 export function runInit(options: { force?: boolean }): void {
+  // Verify we're in a Flutter project
+  const pubspec = resolve(process.cwd(), 'pubspec.yaml');
+  if (!existsSync(pubspec)) {
+    console.error('❌ Not a Flutter project directory — pubspec.yaml not found.');
+    console.error('   Run this command from your Flutter project root.');
+    process.exit(1);
+  }
+
   const configPath = resolve(process.cwd(), CONFIG_NAME);
 
   if (existsSync(configPath) && !options.force) {
