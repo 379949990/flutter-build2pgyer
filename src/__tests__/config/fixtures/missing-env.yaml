@@ -1,0 +1,6 @@
+version: "1.0.0"
+environments:
+  dev:
+    env_file: env/dev.json
+    android_target: apk
+    ios_export_method: ad-hoc

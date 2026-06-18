@@ -6,7 +6,10 @@
     "build2pgyer": "./dist/index.js"
   },
   "main": "./dist/index.js",
-  "files": ["dist", "README.md"],
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "scripts": {
     "build": "tsup",
     "dev": "tsup --watch",
@@ -15,7 +18,14 @@
     "lint": "eslint src/",
     "format": "prettier --write \"src/**/*.ts\""
   },
-  "keywords": ["flutter", "build", "pgyer", "android", "ios", "cli"],
+  "keywords": [
+    "flutter",
+    "build",
+    "pgyer",
+    "android",
+    "ios",
+    "cli"
+  ],
   "license": "MIT",
   "engines": {
     "node": ">=18"
@@ -24,6 +34,7 @@
     "commander": "^12.1.0",
     "execa": "^9.5.0",
     "listr2": "^8.2.0",
+    "yaml": "^2.9.0",
     "zod": "^3.23.0"
   },
   "devDependencies": {

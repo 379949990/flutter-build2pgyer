@@ -26,7 +26,7 @@ export async function runUpload(file: string): Promise<void> {
     splitPerAbi: false,
     clean: false,
     verbose: false,
-    json: false,
+    json: false, yes: false,
   };
   const config = loadConfig(dummyOptions);
 

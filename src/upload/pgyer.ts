@@ -19,34 +19,40 @@ export interface PgyerUploadResponse {
 
 /**
  * Upload an APK or IPA file to Pgyer via API v2.
+ * Supports: installType, password, updateDescription, buildName, channelShortcut.
  */
 export async function uploadToPgyer(
   filePath: string,
   apiKey: string,
-  opts: { installType?: number; password?: string } = {},
+  opts: {
+    installType?: number;
+    password?: string;
+    updateDescription?: string;
+    buildName?: string;
+    channelShortcut?: string;
+  } = {},
 ): Promise<PgyerUploadResponse> {
   const installType = opts.installType ?? 2;
   const boundary = `----FormBoundary${Date.now()}`;
   const fileName = basename(filePath);
   const fileBuffer = readFileSync(filePath);
 
-  // Build multipart body manually for maximum compatibility
   const parts: Buffer[] = [];
 
-  parts.push(Buffer.from(`--${boundary}\r\n`));
-  parts.push(Buffer.from(`Content-Disposition: form-data; name="_api_key"\r\n\r\n`));
-  parts.push(Buffer.from(`${apiKey}\r\n`));
-
-  parts.push(Buffer.from(`--${boundary}\r\n`));
-  parts.push(Buffer.from(`Content-Disposition: form-data; name="installType"\r\n\r\n`));
-  parts.push(Buffer.from(`${installType}\r\n`));
-
-  if (opts.password) {
+  const appendField = (name: string, value: string) => {
     parts.push(Buffer.from(`--${boundary}\r\n`));
-    parts.push(Buffer.from(`Content-Disposition: form-data; name="password"\r\n\r\n`));
-    parts.push(Buffer.from(`${opts.password}\r\n`));
-  }
+    parts.push(Buffer.from(`Content-Disposition: form-data; name="${name}"\r\n\r\n`));
+    parts.push(Buffer.from(`${value}\r\n`));
+  };
 
+  appendField('_api_key', apiKey);
+  appendField('installType', String(installType));
+  if (opts.password) appendField('password', opts.password);
+  if (opts.updateDescription) appendField('buildUpdateDescription', opts.updateDescription);
+  if (opts.buildName) appendField('buildName', opts.buildName);
+  if (opts.channelShortcut) appendField('buildChannelShortcut', opts.channelShortcut);
+
+  // file part
   parts.push(Buffer.from(`--${boundary}\r\n`));
   parts.push(Buffer.from(`Content-Disposition: form-data; name="file"; filename="${fileName}"\r\n`));
   parts.push(Buffer.from('Content-Type: application/octet-stream\r\n\r\n'));
@@ -57,9 +63,7 @@ export async function uploadToPgyer(
 
   const response = await fetch(PGYER_API_URL, {
     method: 'POST',
-    headers: {
-      'Content-Type': `multipart/form-data; boundary=${boundary}`,
-    },
+    headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}` },
     body,
   });
 
@@ -72,9 +76,6 @@ export async function uploadToPgyer(
   return json;
 }
 
-/**
- * Format upload result for console output.
- */
 export function formatUploadResult(result: PgyerUploadResponse): string {
   const d = result.data;
   if (!d) return 'Upload succeeded but no data returned.';
