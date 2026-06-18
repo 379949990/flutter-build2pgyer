@@ -8,6 +8,7 @@ import { uploadToPgyer, formatUploadResult } from '../upload/pgyer.js';
 import { generateReport, formatReportText } from '../utils/report.js';
 import { createLogger } from '../utils/logger.js';
 import { execa } from 'execa';
+import { Listr } from 'listr2';
 import { globSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { BuildOptions, ResolvedConfig } from '../types/config.js';
@@ -31,7 +32,7 @@ export async function runBuild(rawArgs: Record<string, unknown>): Promise<void> 
       logging: { level: options.verbose ? 'debug' : config.logging.level },
     });
 
-    // ---- prod gate (runtime, not configurable) ----
+    // ---- prod gate ----
     if (options.flavor === 'prod') {
       assertProdApi(config.env.env_file);
     }
@@ -40,10 +41,10 @@ export async function runBuild(rawArgs: Record<string, unknown>): Promise<void> 
     if (options.clean) {
       log.info('Cleaning...');
       const flutterArgs = await resolveFlutterCmd(config);
-      const flutterBin = flutterArgs[0]!; await execa(flutterBin, [...flutterArgs.slice(1), "clean"], { stdio: 'inherit', reject: true });
+      await execa(flutterArgs[0]!, [...flutterArgs.slice(1), 'clean'], { stdio: 'inherit', reject: true });
     }
 
-    // ---- warnings (suppressed by -y) ----
+    // ---- warnings ----
     const isNonRecommended =
       (options.flavor === 'prod' && (config.env.android_target === 'apk' || options.target === 'apk')) ||
       (options.flavor === 'dev' && (config.env.android_target === 'appbundle' || options.target === 'appbundle'));
@@ -52,16 +53,34 @@ export async function runBuild(rawArgs: Record<string, unknown>): Promise<void> 
       log.warn('Non-recommended combination — use -y to suppress this warning.');
     }
 
-    // ---- build ----
-    log.info(`Building ${options.flavor} · target=${options.target}`);
+    // ---- build (always uses listr2 for visual progress) ----
     if (options.target === 'all') {
       await buildParallel(config, options);
     } else if (options.target === 'apk' || options.target === 'appbundle') {
-      const result = await buildAndroid(config, options.target, options.splitPerAbi);
-      log.info(`Android: ${result.artifactPath}`);
+      const target = options.target;
+      const listr = new Listr([
+        {
+          title: `Android ${target.toUpperCase()}`,
+          task: async (_ctx, task) => {
+            task.output = 'Building...';
+            const result = await buildAndroid(config!, target, options.splitPerAbi);
+            task.title = `✅ Android ${target.toUpperCase()} — ${result.artifactPath}`;
+          },
+        },
+      ], { rendererOptions: { collapseSkips: false } });
+      await listr.run();
     } else if (options.target === 'ipa') {
-      const result = await buildIos(config);
-      log.info(`iOS: ${result.artifactPath}`);
+      const listr = new Listr([
+        {
+          title: 'iOS IPA',
+          task: async (_ctx, task) => {
+            task.output = 'Building...';
+            const result = await buildIos(config!);
+            task.title = `✅ iOS IPA — ${result.artifactPath}`;
+          },
+        },
+      ], { rendererOptions: { collapseSkips: false } });
+      await listr.run();
     }
 
     // ---- upload ----
@@ -69,10 +88,9 @@ export async function runBuild(rawArgs: Record<string, unknown>): Promise<void> 
     if (options.upload) {
       const apiKey = config.pgyer.api_key;
       if (!apiKey) {
-        console.error('Pgyer API key not set. Set PGYER_API_KEY or configure pgyer.api_key.');
+        console.error('Pgyer API key not set.');
         process.exit(EXIT_UPLOAD);
       }
-
       const files = globSync('build/**/*.{apk,ipa,aab}', { cwd: process.cwd() });
       for (const f of files) {
         const artifact = resolve(process.cwd(), f);
@@ -88,13 +106,12 @@ export async function runBuild(rawArgs: Record<string, unknown>): Promise<void> 
           console.log(formatUploadResult(result));
           pgyerUrl = `https://www.pgyer.com/${result.data?.buildShortCutUrl ?? ''}`;
         } catch (err: unknown) {
-          const msg = err instanceof Error ? err.message : String(err);
-          console.error(`Upload failed: ${msg}`);
+          console.error(`Upload failed: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
     }
 
-    // ---- report ----
+    // ---- report (only relevant artifacts) ----
     const report = await generateReport(options.flavor, options.target, startTime);
     if (pgyerUrl) report.pgyerUrl = pgyerUrl;
     console.log(options.json ? JSON.stringify(report, null, 2) : formatReportText(report));

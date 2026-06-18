@@ -8,6 +8,7 @@ export interface ArtifactInfo {
   path: string;
   sizeBytes: number;
   sizeHuman: string;
+  mtime: string;       // ISO timestamp
 }
 
 export interface BuildReport {
@@ -28,18 +29,14 @@ async function getProjectVersion(): Promise<string> {
   try {
     const { stdout } = await run('grep', ['-m1', '^version:', pubspecPath]);
     return stdout.split(':')[1]?.trim() ?? 'unknown';
-  } catch {
-    return 'unknown';
-  }
+  } catch { return 'unknown'; }
 }
 
 async function getGitSha(): Promise<string> {
   try {
     const { stdout } = await run('git', ['rev-parse', '--short', 'HEAD']);
     return stdout.trim();
-  } catch {
-    return 'unknown';
-  }
+  } catch { return 'unknown'; }
 }
 
 function formatBytes(bytes: number): string {
@@ -63,22 +60,24 @@ function scanArtifacts(
     const files = globSync(pattern, { cwd: absDir });
     for (const file of files) {
       const filePath = resolve(absDir, file);
-      const size = statSync(filePath).size;
+      const stat = statSync(filePath);
       results.push({
         platform,
         type,
         path: filePath,
-        sizeBytes: size,
-        sizeHuman: formatBytes(size),
+        sizeBytes: stat.size,
+        sizeHuman: formatBytes(stat.size),
+        mtime: stat.mtime.toISOString(),
       });
     }
-  } catch {
-    // directory may not exist or be empty
-  }
+  } catch { /* */ }
 
   return results;
 }
 
+/**
+ * Generate build report — only scans directories relevant to the given target.
+ */
 export async function generateReport(
   flavor: 'dev' | 'prod',
   target: string,
@@ -88,30 +87,27 @@ export async function generateReport(
   const gitSha = await getGitSha();
   const endTime = new Date();
 
-  const artifacts: ArtifactInfo[] = [
-    ...scanArtifacts('build/app/outputs/flutter-apk', 'android', 'apk'),
-    ...scanArtifacts('build/app/outputs/bundle/release', 'android', 'aab'),
-    ...scanArtifacts('build/ios/ipa', 'ios', 'ipa'),
-  ];
+  const artifacts: ArtifactInfo[] = [];
 
-  return {
-    flavor,
-    target,
-    version,
-    gitSha,
-    startTime: startTime.toISOString(),
-    durationMs: endTime.getTime() - startTime.getTime(),
-    artifacts,
-    success: true,
-  };
+  if (target === 'all' || target === 'apk') {
+    artifacts.push(...scanArtifacts('build/app/outputs/flutter-apk', 'android', 'apk'));
+  }
+  if (target === 'all' || target === 'appbundle') {
+    artifacts.push(...scanArtifacts('build/app/outputs/bundle/release', 'android', 'aab'));
+  }
+  if (target === 'all' || target === 'ipa') {
+    artifacts.push(...scanArtifacts('build/ios/ipa', 'ios', 'ipa'));
+  }
+
+  return { flavor, target, version, gitSha, startTime: startTime.toISOString(), durationMs: endTime.getTime() - startTime.getTime(), artifacts, success: true };
 }
 
 export function formatReportText(report: BuildReport): string {
   const lines: string[] = [];
   lines.push('');
-  lines.push('═══════════════════════════════');
+  lines.push('══════════════════════════════════════════');
   lines.push('  Build Summary');
-  lines.push('═══════════════════════════════');
+  lines.push('══════════════════════════════════════════');
   lines.push(`  Flavor:    ${report.flavor}`);
   lines.push(`  Target:    ${report.target}`);
   lines.push(`  Version:   ${report.version}`);
@@ -122,7 +118,8 @@ export function formatReportText(report: BuildReport): string {
   if (report.artifacts.length > 0) {
     lines.push('  Artifacts:');
     for (const a of report.artifacts) {
-      lines.push(`    ${a.platform.padEnd(8)} ${a.type.padEnd(5)} ${a.sizeHuman.padEnd(10)} ${a.path}`);
+      const time = a.mtime.slice(11, 19); // HH:MM:SS
+      lines.push(`    ${a.platform.padEnd(8)} ${a.type.padEnd(5)} ${a.sizeHuman.padEnd(10)} ${time}  ${a.path}`);
     }
   } else {
     lines.push('  Artifacts: none');
@@ -133,6 +130,6 @@ export function formatReportText(report: BuildReport): string {
     lines.push(`  Pgyer:     ${report.pgyerUrl}`);
   }
 
-  lines.push('═══════════════════════════════');
+  lines.push('══════════════════════════════════════════');
   return lines.join('\n');
 }
