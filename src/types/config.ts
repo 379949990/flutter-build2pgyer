@@ -18,6 +18,8 @@ export interface EnvironmentConfig {
 
 export interface PgyerConfig {
   api_key: string;
+  android_app_key: string;    // Android app identifier on Pgyer
+  ios_app_key: string;         // iOS app identifier on Pgyer
   install_type: number;
   password: string;
   update_description: string;
@@ -25,20 +27,12 @@ export interface PgyerConfig {
   channel_shortcut: string;
 }
 
-export interface FlutterConfig {
-  use_fvm: boolean | 'auto';
-}
-
-export interface LoggingConfig {
-  level: 'debug' | 'info' | 'warn' | 'error';
-}
+export interface FlutterConfig { use_fvm: boolean | 'auto'; }
+export interface LoggingConfig { level: 'debug' | 'info' | 'warn' | 'error'; }
 
 export interface Build2PgyerConfig {
   version: '1.0.0';
-  environments: {
-    dev: EnvironmentConfig;
-    prod: EnvironmentConfig;
-  };
+  environments: { dev: EnvironmentConfig; prod: EnvironmentConfig };
   flutter: FlutterConfig;
   pgyer: PgyerConfig;
   logging: LoggingConfig;
