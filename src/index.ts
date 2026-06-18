@@ -27,6 +27,7 @@ program
   .action(async (target, options) => {
     try {
       const { runBuild } = await import('./commands/build.js');
+      // Commander passes options as an object; normalize target separately
       await runBuild({ ...options, target });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -43,7 +44,7 @@ program
   .action(async (options) => {
     try {
       const { runDoctor } = await import('./commands/doctor.js');
-      await runDoctor(options);
+      await runDoctor({ json: options.json as boolean });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error(`error: ${msg}`);
@@ -56,8 +57,15 @@ program
   .command('upload')
   .description('upload a file to Pgyer')
   .argument('<file>', 'path to .apk or .ipa file')
-  .action((_file) => {
-    console.log('build2pgyer upload — placeholder (M3)');
+  .action(async (file: string) => {
+    try {
+      const { runUpload } = await import('./commands/upload.js');
+      await runUpload(file);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`error: ${msg}`);
+      process.exit(1);
+    }
   });
 
 // ---- init command ----
@@ -65,8 +73,9 @@ program
   .command('init')
   .description('generate build2pgyer.json template')
   .option('--force', 'overwrite existing file')
-  .action((_options) => {
-    console.log('build2pgyer init — placeholder (M3)');
+  .action((options: { force?: boolean }) => {
+    const { runInit } = require('./commands/init.js');
+    runInit({ force: !!options.force });
   });
 
 program.parse();
